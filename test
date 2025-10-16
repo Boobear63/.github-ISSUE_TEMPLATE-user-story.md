@@ -1,0 +1,33 @@
+name: User Story
+description: Create a user story with acceptance criteria
+title: "[Story]: "
+labels: ["enhancement"]
+assignees: []
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: User Story
+      description: As a … I need … So that …
+      placeholder: "As a <role>, I need <capability>, so that <benefit>."
+    validations: { required: true }
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria (Gherkin)
+      description: Given… When… Then…
+      placeholder: |
+        Scenario: …
+        Given …
+        When …
+        Then …
+  - type: input
+    id: points
+    attributes:
+      label: Story Points
+      placeholder: "1 | 2 | 3 | 5 | 8"
+  - type: dropdown
+    id: debt
+    attributes:
+      label: Type
+      options: ["enhancement", "technical debt"]
