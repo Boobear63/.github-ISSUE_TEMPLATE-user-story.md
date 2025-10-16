@@ -1,0 +1,216 @@
+ os, textwrap, json
+
+script = r'''#!/usr/bin/env bash
+set -euo pipefail
+
+# ---------- Config ----------
+REPO_NAME="agile-final-project"
+MILESTONE_TITLE="Sprint"
+MILESTONE_DAYS=14
+
+# ---------- Pre-flight ----------
+if ! command -v gh >/dev/null 2>&1; then
+  echo "ERROR: GitHub CLI (gh) not found. Install from https://cli.github.com and run 'gh auth login'."
+  exit 1
+fi
+
+# ---------- Create repo ----------
+echo "Creating public repo: ${REPO_NAME}"
+gh repo create "${REPO_NAME}" --public --confirm
+
+git clone "https://github.com/$(gh api user -q .login)/${REPO_NAME}.git"
+cd "${REPO_NAME}"
+
+# ---------- Labels ----------
+echo "Creating labels (technical debt, enhancement, points)"
+gh label create "technical debt" --color B60205 --description "Refactors, fixes, chores" || true
+gh label create "enhancement"     --color 0E8A16 --description "New feature work" || true
+for p in 1 2 3 5 8 13; do
+  gh label create "points:${p}" --color 5319E7 --description "Estimation ${p} pts" || true
+done
+
+# ---------- Issue template ----------
+echo "Adding issue template"
+mkdir -p .github/ISSUE_TEMPLATE
+cat > .github/ISSUE_TEMPLATE/user-story.md <<'YAML'
+name: User Story
+description: Create a user story with acceptance criteria
+title: "[Story]: "
+labels: ["enhancement"]
+assignees: []
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: User Story
+      description: As a … I need … So that …
+      placeholder: "As a <role>, I need <capability>, so that <benefit>."
+    validations: { required: true }
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria (Gherkin)
+      description: Given… When… Then…
+      placeholder: |
+        Scenario: …
+        Given …
+        When …
+        Then …
+  - type: input
+    id: points
+    attributes:
+      label: Story Points
+      placeholder: "1 | 2 | 3 | 5 | 8"
+  - type: dropdown
+    id: debt
+    attributes:
+      label: Type
+      options: ["enhancement", "technical debt"]
+YAML
+
+# ---------- README ----------
+cat > README.md <<'MD'
+# Agile Final Project
+
+This repo contains the issues and setup for the e‑commerce product catalog backend final project.
+
+**Board columns**: Icebox | Product Backlog | Sprint Backlog | In Progress | Review/QA | Done
+**Milestone**: Sprint (2 weeks)
+MD
+
+git add .github/ISSUE_TEMPLATE README.md
+git commit -m "chore: add issue template and readme"
+git push origin main
+
+# ---------- Milestone ----------
+echo "Creating 2-week milestone: ${MILESTONE_TITLE}"
+DUE_DATE=$(date -u -d "+${MILESTONE_DAYS} days" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -v+${MILESTONE_DAYS}d +"%Y-%m-%dT%H:%M:%SZ")
+gh api repos/{owner}/{repo}/milestones -f title="$MILESTONE_TITLE" -f state=open -f due_on="$DUE_DATE"
+
+# Helper to get milestone number
+MS_NUM=$(gh api repos/{owner}/{repo}/milestones -q '.[] | select(.title=="'"$MILESTONE_TITLE"'") | .number')
+
+# ---------- Create issues ----------
+echo "Creating 10 issues"
+
+create_issue () {
+  local title="$1"
+  local body="$2"
+  local labels="$3"
+  local milestone="$4"
+  local number
+  number=$(gh issue create --title "$title" --body "$body" --label $labels ${milestone:+--milestone "$milestone"} --json number -q .number)
+  echo "$number"
+}
+
+# Bodies with AC for top 5
+AC_CREATE=$(cat <<'TXT'
+As a stakeholder, I need to create products so that the catalog can grow.
+
+### Acceptance Criteria
+Scenario: Create a product with valid data
+Given a JSON payload with name, sku, price, and stock
+When I POST /products
+Then I receive 201 Created with the new product id
+And the Location header points to /products/{id}
+
+Scenario: Reject invalid payload
+Given a payload missing name
+When I POST /products
+Then I receive 422 Unprocessable Entity with a validation message
+TXT
+)
+
+AC_RETRIEVE=$(cat <<'TXT'
+As a shopper, I need to retrieve a product so that I can view details.
+
+### Acceptance Criteria
+Scenario: Fetch an existing product
+Given a product with id=123 exists
+When I GET /products/123
+Then I receive 200 OK with name, sku, price, stock, likes, dislikes
+
+Scenario: Not found
+Given no product with id=999
+When I GET /products/999
+Then I receive 404 Not Found
+TXT
+)
+
+AC_UPDATE=$(cat <<'TXT'
+As a catalog manager, I need to update a product so that information stays current.
+
+### Acceptance Criteria
+Scenario: Update price and stock
+Given product 123 exists
+When I PATCH /products/123 with {"price": 19.99, "stock": 15}
+Then I receive 200 OK and the fields are updated
+TXT
+)
+
+AC_DELETE=$(cat <<'TXT'
+As an admin, I need to delete a product so that I can remove obsolete items.
+
+### Acceptance Criteria
+Scenario: Delete existing product
+Given product 123 exists
+When I DELETE /products/123
+Then I receive 204 No Content
+And GET /products/123 returns 404
+TXT
+)
+
+AC_LIKE=$(cat <<'TXT'
+As a shopper, I need to like a product so that popularity can be measured.
+
+### Acceptance Criteria
+Scenario: Like increments counter once per call
+Given product 123 exists with likes=0
+When I POST /products/123/like
+Then I receive 200 OK and likes=1
+TXT
+)
+
+BODY_SIMPLE () {
+cat <<TXT
+As a user, I need this capability so that the catalog meets requirements.
+TXT
+}
+
+# Create and capture numbers to rank later if needed
+I1=$(create_issue "Create product (POST /products)"      "$AC_CREATE"   "enhancement,points:5" "")
+I2=$(create_issue "Retrieve product (GET /products/{id})" "$AC_RETRIEVE" "enhancement,points:3" "")
+I3=$(create_issue "Update product (PATCH /products/{id})" "$AC_UPDATE"   "enhancement,points:5" "")
+I4=$(create_issue "Delete product (DELETE /products/{id})" "$AC_DELETE"  "enhancement,points:3" "")
+I5=$(create_issue "Like product (POST /products/{id}/like)" "$AC_LIKE"   "enhancement,points:2" "")
+I6=$(create_issue "Dislike product (POST /products/{id}/dislike)" "$(BODY_SIMPLE)" "enhancement,points:2" "")
+I7=$(create_issue "List all products (GET /products)"       "$(BODY_SIMPLE)" "enhancement,points:3" "")
+I8=$(create_issue "Query subset (GET /products?filter=…)"   "$(BODY_SIMPLE)" "enhancement,points:5" "")
+I9=$(create_issue "Cloud hosting (deploy API)"              "$(BODY_SIMPLE)" "enhancement,points:8" "")
+I10=$(create_issue "Automated deployments (CI/CD)"          "$(BODY_SIMPLE)" "enhancement,points:5" "")
+
+echo "Created issues: $I1 $I2 $I3 $I4 $I5 $I6 $I7 $I8 $I9 $I10"
+
+# ---------- Guidance output ----------
+echo "
+NEXT STEPS (manual in GitHub UI):
+1) Projects → New project → title 'Final Project' (Board)
+   Columns: Icebox | Product Backlog | Sprint Backlog | In Progress | Review/QA | Done
+2) Drag #7 and #8 to Icebox; others to Product Backlog and rank 1–6,9,10.
+3) Milestones → ensure 'Sprint' (2 weeks) exists (created above).
+4) Sprint planning: Add #1–#4 to Sprint Backlog; set milestone 'Sprint' on those 4.
+5) Simulate sprint:
+   - Assign #1 to you → In Progress → Review/QA
+   - Move #1 → Done; #2 → Review/QA; #3 → In Progress
+   - Move #2 → Done; leave #3 In Progress.
+6) Burndown: open Zenhub → Reports → Burndown → Milestone 'Sprint'.
+"
+
+echo "All done."
+'''
+
+path = "/mnt/data/agile_final_project_setup.sh"
+with open(path, "w") as f:
+    f.write(script)
+
+print(path)
